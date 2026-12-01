@@ -4,11 +4,13 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square)](LICENSE)
 
 Turn a 16:9 video into 9:16, right in your browser. Vertix finds faces,
-works out how many speakers are on screen, and frames each one — a single
-speaker gets a comfortable chest-up crop, two speakers get a stacked
-split-screen, three or more get a grid. When no face is visible (a cutaway,
-b-roll, an establishing shot), it shows the full frame instead of guessing
-a crop. Nothing is uploaded. Everything runs on your machine.
+works out what kind of shot is on screen, and frames it the way an editor
+would: a close shot of one speaker gets a comfortable chest-up crop, two
+people sitting still get a stacked split-screen, and a wide shot (a crowd,
+a pitch, a group on the move) or a shot with nobody in it is shown whole
+instead of cropped by guesswork. A short lookahead makes every crop change
+land on the exact frame of a cut in the source. Nothing is uploaded.
+Everything runs on your machine.
 
 ![Vertix reframing a two-speaker conversation: the original 16:9 shot on the left, the live 9:16 stacked split it produces on the right](docs/demo.gif)
 
@@ -21,10 +23,11 @@ on the [`2-speakers-c.mp4`](#sample-clips) sample clip, sourced from
 A simple center-crop often cuts off the person who matters most, especially
 with more than one person on screen. And footage with nobody in it at all
 (a cutaway, an establishing shot) shouldn't be cropped by guesswork; it's
-better left alone. Getting this right comes down to four smaller problems,
-solved in order: find the faces, work out how many of them are actual
-speakers, lay out however many there are, and move the crop smoothly
-instead of jittering on every small gesture.
+better left alone. Neither should a crowd: a grid of ten small faces loses
+the scene. Getting this right comes down to a few smaller problems, solved
+in order: find the faces, work out which of them matter, decide what kind
+of shot this is, lay it out, move the crop smoothly instead of jittering on
+every small gesture, and change it on the right frame.
 
 **Finding faces** takes a real detector, not a guess based on color or
 brightness. Vertix runs a small pretrained model
@@ -32,18 +35,33 @@ brightness. Vertix runs a small pretrained model
 MIT license, ~1.2MB) in Rust compiled to WebAssembly. It's a good small
 model reused as-is, not one Vertix trained itself.
 
-**Counting speakers** means filtering out background people. A face has to
-be reasonably large and mostly inside the frame to count; someone far away
-in a crowd, or half cut off at the edge, doesn't.
+**Deciding who matters** means filtering out background people. Each face
+gets a stable track ID, and a face has to be at least 35% of the largest
+face's area and mostly inside the frame to count; someone far away in a
+crowd, or half cut off at the edge, doesn't.
 
-**Laying out** *N* speakers follows a simple rule. One fills the whole
-9:16 frame. Two stack top and bottom. Three or more form a grid. Zero
-means no crop at all, rather than a guess at what's interesting.
+**Deciding the shot type** looks at how big the largest face is in the
+frame. A close shot (one or two large people) is cropped; a wide shot
+(faces small in the frame) or a shot with no face is shown whole, the 16:9
+frame centred on a blurred copy of itself.
+
+**Laying out** a close shot follows a few rules. One person fills the whole
+9:16 frame. Several panes (a stacked split for two, a grid for more) are
+used only for a still panel: people who have held still for a second, as
+in an interview. A group that moves around is shown whole instead. With
+three or more people, Vertix first tries to pick one active speaker (by
+size, then by mouth motion).
 
 **Moving the crop** relies on a dead zone that ignores small, ordinary
 movement, plus a gentle glide toward any position that drifts far enough
-to matter. The result holds still through normal head and body motion
-instead of constantly micro-adjusting.
+to matter. In a still panel each pane's crop doesn't move at all while its
+face stays near the centre. The result holds still through normal head and
+body motion instead of constantly micro-adjusting.
+
+**Changing on the right frame** needs to know the future. Vertix detects
+hard cuts in the source and, with lookahead on, shows the video (and plays
+the audio) a fraction of a second late, so the new crop is ready on the
+exact frame of the cut instead of a few frames after it.
 
 Running a face detector on every single frame is too slow for real-time
 video, so Vertix only re-detects a few times a second. The crop itself is
@@ -52,20 +70,28 @@ manual pixel copying.
 
 ## Features
 
-- **Face-aware, speaker-count-aware reframing** — a real face-detection
-  model finds people; size and visibility checks decide which of them
-  count as an actual on-camera speaker.
-- **Multi-speaker layouts** — 1 speaker gets a chest-up crop, 2 stack
-  top/bottom, 3+ form a grid, updated automatically as people enter or
-  leave frame.
-- **B-roll fallback** — 0 speakers on screen means the full frame is shown,
-  uncropped, instead of a guessed-at crop.
+- **Face-aware reframing** — a real face-detection model finds people;
+  stable track IDs, size and visibility checks decide which of them count.
+- **Shot-type aware** — close shots are cropped; wide shots (crowds,
+  pitches) and shots with nobody in them are shown whole, on a blurred
+  copy of the frame, instead of a grid of small faces or a guessed crop.
+- **Panel layouts only for panels** — a stacked split or a grid only once
+  the people in it have held still for a second; panes keep their seats
+  (a face missing for up to 2.5 s keeps its pane) and follow track IDs,
+  so they don't swap places.
 - **Stable camera** — a dead zone plus smoothing means the crop only moves
-  for a real, intentional reposition, not every small gesture.
-- **Smooth transitions** — layout changes (single → split → b-roll, ...)
-  cross-dissolve instead of cutting instantly, between two crops of the
-  live frame. After a hard cut in the source video, the crop snaps to the
-  new shot instead.
+  for a real, intentional reposition, not every small gesture; in a still
+  panel the crops don't move at all.
+- **Scene cuts and lookahead** — hard cuts in the source are detected in
+  WebAssembly; with lookahead on, video and audio are delayed by a fraction
+  of a second so the crop changes on the exact frame of the cut.
+- **Smooth transitions** — layout changes inside a shot cross-dissolve
+  between two crops of the live frame instead of cutting instantly.
+- **Portrait sources shown as they are** — a video that is already
+  vertical (for example from a phone, rotation included) is never
+  stretched or cropped.
+- **Built-in benchmark** — one button runs every sample clip with both
+  WASM builds and exports JSON/CSV; see [Performance](#performance).
 - **Live analytics dashboard** — frame callback rate, detection confidence,
   motion activity, frame interval, detection-worker latency, and main-thread
   stalls, each with a live trend chart.
@@ -93,13 +119,15 @@ manual pixel copying.
 
 The reframing logic and the web app around it are two separate things:
 
-- **`src/core/`** is the reframe engine — face detection, the
-  multi-speaker layout decision, smoothing, and the canvas render loop.
+- **`src/core/`** is the reframe engine — face detection, tracking, the
+  shot-type and layout decision, lookahead, smoothing, and the canvas
+  render loop.
   It has **zero dependency on React** (or any UI framework): it's plain
   TypeScript that reads frames from an `HTMLVideoElement` and draws to an
   `HTMLCanvasElement`. It's written this way on purpose, so it can
   eventually ship as its own package and drop into any video player —
-  including ones managed by something like Shaka Player or hls.js. See
+  including ones managed by something like Shaka Player or hls.js. It is
+  not published to npm yet; today you use it from this repo. See
   [`src/core/README.md`](src/core/README.md) for the engine's own API, and
   [`docs/player-integration.md`](docs/player-integration.md) for a worked
   integration example.
@@ -154,6 +182,8 @@ about this one.
 │   │   ├── faceDetectionWorker.ts     # Runs WASM inference + pixel readback off the main thread
 │   │   ├── wasmBuild.ts              # SIMD support probe; picks and imports the SIMD or scalar build
 │   │   ├── audioActivity.ts          # Voice-activity signal from the video's own audio track
+│   │   ├── tracking/                 # Face tracks, foreground filter, shot type, panel evidence, layout planner
+│   │   ├── lookahead/                # Frame buffer, delay schedule, per-frame cut trigger, decision timeline
 │   │   ├── bench/                    # Benchmark mode: recorder, stats, environment, report, clip runner
 │   │   ├── index.ts                  # Public exports
 │   │   └── wasm/                     # Generated by `npm run build:wasm`, gitignored
@@ -287,24 +317,37 @@ Sourced from [Pexels](https://www.pexels.com/), free to use under the
    returns every detected face's position, size, and a couple of extra
    signals (how much the mouth area is moving, the model's own
    confidence).
-3. Detected faces are filtered in `src/core/VertixEngine.ts`: a face has
-   to be a reasonable size and mostly inside the frame to count as an
-   actual on-camera speaker (this is what keeps a stadium full of distant
-   fans from being read as "50 speakers").
-4. `src/core/layoutEngine.ts` turns the surviving face count into a
-   layout: 0 → no crop; 1 → a single wide, chest-up crop; 2 → stacked
-   panes; 3+ → a grid. This only re-runs when the face *count* changes —
-   not on every detection tick — and only takes effect once that count has
-   held steady for a few ticks, so a single misdetection doesn't flip the
-   layout and back. On a detected hard cut in the source, the new count
-   applies at once and the crop snaps to the new shot.
-5. Within a stable layout, each pane's crop position only moves once its
-   face has drifted past a small dead zone (ordinary gestures are ignored
-   completely), and then glides toward the new position instead of
-   snapping.
-6. When the layout itself changes, or the active speaker switches to
+   The same WASM call scores the frame against the previous one (a colour
+   histogram and a coarse luminance grid) to detect hard cuts; with
+   lookahead on, a cheap per-frame check triggers an immediate detection on
+   the cut frame.
+3. Faces get stable track IDs (`src/core/tracking/faceTracker.ts`), and only
+   foreground faces count: at least 35% of the largest face's area and not
+   cut off at an edge (`foregroundFilter.ts`). This is what keeps a stadium
+   full of distant fans from being read as "50 speakers".
+4. The shot type (`tracking/shotType.ts`) comes from the largest
+   foreground face: at least 0.25 of the frame → close, under 0.15 → wide,
+   no face → none; in between the shot keeps its type. The first detection
+   after a cut decides at once; inside a shot a change has to hold for 1 s.
+   Wide and none show the whole frame.
+5. In a close shot, `tracking/layoutPlanner.ts` picks the layout: one
+   person → a single chest-up crop; three or more → one active speaker if
+   size, then mouth motion, can tell (`mainActiveSpeaker.ts`). Several
+   panes (stacked for two, a grid for more) need panel evidence
+   (`panelEvidence.ts`): the faces held still for 1 s. Without it, at the
+   start of a clip and for about a second after each cut, the whole frame
+   is shown. Layout changes are debounced, so a single misdetection doesn't
+   flip the layout and back; after a hard cut the new layout applies at
+   once.
+6. Within a stable layout, each pane's crop only moves once its face has
+   drifted past a dead zone, then glides toward the new position. In a
+   still panel the crop stays put while the face stays inside the middle
+   50% × 40% of its pane.
+7. When the layout changes inside a shot, or the active speaker switches to
    someone on the other side of the frame, the engine cross-dissolves from
-   the old framing into the new one instead of cutting instantly or panning.
+   the old framing into the new one instead of cutting instantly or
+   panning. On a source cut it snaps, on the cut frame itself when
+   lookahead is on.
 
 ## Performance
 
@@ -324,11 +367,24 @@ What each metric measures, how, and its limits (timer precision,
 `requestVideoFrameCallback` support, warm-up) are in
 [`docs/benchmark.md`](docs/benchmark.md).
 
-Results (p50 / p95, production build, default settings: 3 s WASM warm-up, 1 s clip warm-up):
+Measured results (production builds: GitHub Pages or `build` + `preview`; sample
+clips at 24–30 fps, default settings). They hold for these devices and
+clips; run the suite on yours.
 
-| Device / browser | Render FPS | Dropped frames | Detection total (ms) | WASM call (ms) | Detection rate (Hz) | Skipped detections | Long tasks |
-| ---------------- | ---------- | -------------- | -------------------- | -------------- | ------------------- | ------------------ | ---------- |
-|                  |            |                |                      |                |                     |                    |            |
+| | Desktop (Mac, 10 cores, Chrome) | Phone (Android, Nothing Phone (3a), Chrome) |
+| --- | --- | --- |
+| WASM call p50, scalar → SIMD | ~69–74 → ~40–49 ms (~1.5×) | ~165–173 → ~72–81 ms (~2.2×) |
+| Skipped detections per clip, scalar → SIMD | 0 → 0 | 4–37 → 0 |
+| Detection total p95, SIMD (v0.1.0) | — | ~110–125 ms |
+| Detection rate | ~5 Hz | ~4.5–5.6 Hz (SIMD) |
+| Dropped frames, 9:16 (v0.1.0) | 0 (built-in display) | 0–8 per run |
+| Frames between a source cut and the crop change, lookahead off → on | 2–7 → 0 | 3–9 → 0 |
+
+SIMD figures: 9 October 2026, before lookahead. Cut figures: the 25 fps
+test clips with known cuts; at 50 fps the change lands within −2…+1 frames.
+The phone drops about as many frames in 16:9 without detection, and does
+not play 50 fps clips smoothly with any setting. Details and the shot-type
+results are in [`docs/benchmark.md`](docs/benchmark.md).
 
 ## Browser Support
 
@@ -347,6 +403,10 @@ tiny SIMD module and loads only the matching build, in the detection worker
 and in the main-thread fallback alike. Both builds return the same
 detections; `npm run compare:wasm` verifies that on the sample clips. The
 benchmark records which build ran (see [`docs/benchmark.md`](docs/benchmark.md)).
+
+The whole-frame view (wide shots, shots without faces) draws the 16:9 frame
+over a blurred copy of itself. Browsers that ignore canvas `filter` blur
+(Safari today) show black bands above and below instead.
 
 ## Face mesh demo
 
@@ -428,6 +488,14 @@ already-blended frame instead of a clean one, compounding into visibly
 torn panes. Fixed by cutting cleanly to the new layout instead of starting
 a second fade on top of an unfinished one.
 
+**Shot type and panels are visual guesses.** A group at medium distance
+(largest face between 0.15 and 0.25 of the frame) is treated as close. A
+group that moves while talking is shown whole rather than split (the
+`2-speakers-b` sample is shown whole for this reason). A flash or a cut
+inside an interview shows about a second of the whole frame before the
+panes come back. Who is speaking is read from faces only: a voice-over or
+an off-screen speaker can't be found.
+
 **Active-speaker resolution.** Faces get stable track IDs, and small faces
 behind (below 35% of the largest face's area) never count. Once 3 or more
 foreground faces are tracked, a plain grid isn't trustworthy on its own — a
@@ -435,8 +503,8 @@ press-scrum bystander or a reporter holding a mic into frame reads the same
 as a genuine multi-person conversation. The engine tries to lock onto a
 single active speaker: first by who's clearly the largest face in frame
 (works without audio), then by mouth motion if sizes are too close to call.
-Below `AMBIGUOUS_GRID_FALLBACK_FACES` (3), an unresolved scene falls back to
-the ordinary grid rather than guessing wrong; above it, to no crop at all.
+If no single speaker wins, the panes are used only with panel evidence;
+otherwise the whole frame is shown.
 Neither signal is a trained model — framing size and mouth motion are
 proxies, not ground truth, and a large-but-silent bystander or an animated
 talker can still fool it.
