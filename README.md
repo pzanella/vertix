@@ -14,8 +14,8 @@ Everything runs on your machine.
 
 ![Vertix reframing a two-speaker conversation: the original 16:9 shot on the left, the live 9:16 stacked split it produces on the right](docs/demo.gif)
 
-*Composited with Vertix's own crop math (zoom factor, rule-of-thirds anchor)
-on the [`2-speakers-c.mp4`](#sample-clips) sample clip, sourced from
+*Captured from Vertix's real output canvas, frame by frame, next to the
+source, on the [`2-speakers-c.mp4`](#sample-clips) sample clip, sourced from
 [Pexels](https://www.pexels.com/).*
 
 ## Why
