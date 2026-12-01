@@ -381,7 +381,9 @@ clips; run the suite on yours.
 | Frames between a source cut and the crop change, lookahead off → on | 2–7 → 0 | 3–9 → 0 |
 
 SIMD figures: 9 October 2026, before lookahead. Cut figures: the 25 fps
-test clips with known cuts; at 50 fps the change lands within −2…+1 frames.
+test clips with known cuts, October 2026; at 50 fps the change lands within
+−2…+1 frames. With lookahead off the delay varies by device and run: a
+frame-by-frame capture of v0.1.0 on desktop showed 1 frame late.
 The phone drops about as many frames in 16:9 without detection, and does
 not play 50 fps clips smoothly with any setting. Details and the shot-type
 results are in [`docs/benchmark.md`](docs/benchmark.md).
